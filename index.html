@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>QINiSO — Real Video Only (Alpha)</title>
+  <style>
+    :root { --bg:#0b0b0f; --panel:#12131a; --ink:#e8ebf0; --muted:#9aa3ad; --line:#252a33; --accent:#7cc3ff; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Inter, Helvetica, Arial, sans-serif; background:var(--bg); color:var(--ink); }
+    header { position:sticky; top:0; z-index:10; background:rgba(11,11,15,.75); backdrop-filter: blur(8px); border-bottom:1px solid var(--line); padding:12px 16px; display:flex; align-items:center; justify-content:space-between; }
+    .brand { font-weight:800; letter-spacing:.2px; }
+    .muted { color:var(--muted); }
+    main { max-width: 980px; margin: 0 auto; padding: 16px; display:grid; gap:16px; }
+    .card { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:16px; }
+    .row { display:flex; gap:10px; align-items:center; flex-wrap: wrap; }
+    button { background:#1a2230; color:var(--ink); border:1px solid #2a3342; padding:10px 14px; border-radius:12px; font-weight:700; cursor:pointer; }
+    button:hover { background:#1d2737; }
+    button[disabled] { opacity:.5; cursor:not-allowed; }
+    input[type="text"] { width:100%; background:#0f141c; color:var(--ink); border:1px solid #2a3342; padding:10px 12px; border-radius:10px; }
+    video { width:100%; border-radius:12px; background:#000; }
+    .feed { display:grid; gap:14px; }
+    .feed-item { background:#0f131a; border:1px solid #202635; border-radius:14px; padding:12px; }
+    .item-head { display:flex; gap:10px; align-items:center; margin-bottom:8px; }
+    .avatar { width:32px; height:32px; border-radius:50%; object-fit:cover; background:#333; }
+    .badge { display:inline-flex; align-items:center; gap:8px; padding:6px 10px; border-radius:999px; border:1px solid #2a3342; background:#121a26; color:#bcd; font-size:.85rem; }
+    .right { margin-left:auto; }
+    footer { text-align:center; color:var(--muted); padding:24px; }
+    .hidden { display:none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">QINiSO <span class="muted">• Real video only</span></div>
+    <div class="row">
+      <img id="avatar" class="avatar hidden" alt="avatar" />
+      <span id="userName" class="muted"></span>
+      <button id="signInBtn">Sign in with Google</button>
+      <button id="signOutBtn" class="hidden">Sign out</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Post a face video</h2>
+      <p class="muted">No filters. No AI. Your face & your voice. The app checks that a face is visible before upload.</p>
+      <div class="row">
+        <button id="camBtn">Enable camera</button>
+        <button id="recBtn" disabled>Start recording</button>
+        <button id="stopBtn" disabled>Stop</button>
+        <span id="recState" class="badge">idle</span>
+        <span class="right badge" id="faceBadge">face: not checked</span>
+      </div>
+      <video id="preview" playsinline autoplay muted></video>
+      <div class="row">
+        <input id="caption" type="text" placeholder="Say what's on your mind…" />
+        <button id="uploadBtn" disabled>Upload</button>
+      </div>
+      <div id="msg" class="muted"></div>
+    </section>
+
+    <section class="card">
+      <h2>Latest posts</h2>
+      <div id="feed" class="feed"></div>
+    </section>
+  </main>
+
+  <footer>© <span id="yr"></span> QINiSO — Alpha Prototype</footer>
+
+  <script type="module">
+    // -------- Firebase SDKs (no npm; script tags) --------
+    import {{ initializeApp }} from "https://www.gstatic.com/firebasejs/12.5.0/firebase-app.js";
+    import {{ getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut }} from "https://www.gstatic.com/firebasejs/12.5.0/firebase-auth.js";
+    import {{ getFirestore, collection, addDoc, serverTimestamp, query, orderBy, limit, onSnapshot }} from "https://www.gstatic.com/firebasejs/12.5.0/firebase-firestore.js";
+    import {{ getStorage, ref as sRef, uploadBytes, getDownloadURL }} from "https://www.gstatic.com/firebasejs/12.5.0/firebase-storage.js";
+
+    // -------- Your Firebase config (from your console) --------
+    const firebaseConfig = {{
+      apiKey: "AIzaSyAYEG2RbEJ5bBwOafUhbuYo_I8Nr6AJPGs",
+      authDomain: "qiniso-5f609.firebaseapp.com",
+      projectId: "qiniso-5f609",
+      storageBucket: "qiniso-5f609.firebasestorage.app",
+      messagingSenderId: "184342031815",
+      appId: "1:184342031815:web:5d27ef23794a8348d4fde2",
+      measurementId: "G-PV2KCC22BM"
+    }};
+
+    // -------- Init Firebase --------
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    const storage = getStorage(app);
+
+    // -------- UI elements --------
+    const signInBtn = document.getElementById("signInBtn");
+    const signOutBtn = document.getElementById("signOutBtn");
+    const userName = document.getElementById("userName");
+    const avatar = document.getElementById("avatar");
+    const camBtn = document.getElementById("camBtn");
+    const recBtn = document.getElementById("recBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const preview = document.getElementById("preview");
+    const recState = document.getElementById("recState");
+    const uploadBtn = document.getElementById("uploadBtn");
+    const caption = document.getElementById("caption");
+    const msg = document.getElementById("msg");
+    const faceBadge = document.getElementById("faceBadge");
+    const feed = document.getElementById("feed");
+    document.getElementById("yr").textContent = new Date().getFullYear();
+
+    // -------- Auth --------
+    const provider = new GoogleAuthProvider();
+    signInBtn.onclick = async () => {{
+      try { await signInWithPopup(auth, provider); } catch (e) {{ alert("Sign-in failed: " + e.message); }}
+    }};
+    signOutBtn.onclick = () => signOut(auth);
+
+    onAuthStateChanged(auth, (user) => {{
+      if (user) {{
+        userName.textContent = user.displayName || user.email;
+        if (user.photoURL) {{ avatar.src = user.photoURL; avatar.classList.remove("hidden"); }}
+        signInBtn.classList.add("hidden");
+        signOutBtn.classList.remove("hidden");
+      }} else {{
+        userName.textContent = "";
+        avatar.classList.add("hidden");
+        signInBtn.classList.remove("hidden");
+        signOutBtn.classList.add("hidden");
+      }}
+    }});
+
+    // -------- Camera & recording --------
+    let mediaStream = null;
+    let recorder = null;
+    let chunks = [];
+    let lastBlob = null;
+    let faceDetector = ('FaceDetector' in window) ? new FaceDetector() : null;
+    let faceOK = false;
+
+    camBtn.onclick = async () => {{
+      try {{
+        mediaStream = await navigator.mediaDevices.getUserMedia({{ video: true, audio: true }});
+        preview.srcObject = mediaStream;
+        recBtn.disabled = false;
+        msg.textContent = "Camera enabled. Keep your face visible.";
+        // Kick off a light face check loop
+        if (faceDetector) checkFaceLoop();
+        else faceBadge.textContent = "face check: basic (reports/mod)";
+      }} catch (e) {{
+        alert("Camera access denied. Please allow camera & mic.");
+      }}
+    }};
+
+    recBtn.onclick = () => {{
+      if (!mediaStream) return;
+      chunks = [];
+      recorder = new MediaRecorder(mediaStream, {{ mimeType: 'video/webm;codecs=vp9,opus' }});
+      recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
+      recorder.onstop = () => {{ lastBlob = new Blob(chunks, {{ type: 'video/webm' }}); }};
+      recorder.start();
+      recState.textContent = "recording…";
+      recBtn.disabled = true;
+      stopBtn.disabled = false;
+      uploadBtn.disabled = true;
+    }};
+
+    stopBtn.onclick = () => {{
+      if (recorder && recorder.state !== "inactive") recorder.stop();
+      recState.textContent = "stopped";
+      recBtn.disabled = false;
+      stopBtn.disabled = true;
+      uploadBtn.disabled = false;
+    }};
+
+    // -------- Face check loop (simple) --------
+    async function checkFaceLoop() {{
+      if (!faceDetector || !preview || !preview.videoWidth) {{ requestAnimationFrame(checkFaceLoop); return; }}
+      try {{
+        const canvas = new OffscreenCanvas(preview.videoWidth, preview.videoHeight);
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(preview, 0, 0);
+        const bitmap = canvas.transferToImageBitmap();
+        const faces = await faceDetector.detect(bitmap);
+        faceOK = faces && faces.length > 0;
+        faceBadge.textContent = faceOK ? "face: detected ✅" : "face: not detected";
+      }} catch (e) {{
+        faceBadge.textContent = "face: basic check";
+      }}
+      setTimeout(checkFaceLoop, 1000);
+    }}
+
+    // -------- Upload --------
+    uploadBtn.onclick = async () => {{
+      const user = auth.currentUser;
+      if (!user) return alert("Please sign in first.");
+      if (!lastBlob) return alert("Record a video first.");
+      if (!faceOK) {{ if (!confirm("No face detected. Upload anyway?")) return; }}
+      uploadBtn.disabled = true;
+      msg.textContent = "Uploading…";
+      try {{
+        const fileName = `videos/${{user.uid}}/${{Date.now()}}.webm`;
+        const storageRef = sRef(storage, fileName);
+        await uploadBytes(storageRef, lastBlob);
+        const url = await getDownloadURL(storageRef);
+        await addDoc(collection(db, "posts"), {{
+          uid: user.uid,
+          name: user.displayName || user.email,
+          avatar: user.photoURL || "",
+          caption: caption.value || "",
+          videoUrl: url,
+          createdAt: serverTimestamp()
+        }});
+        msg.textContent = "Uploaded ✅";
+        caption.value = "";
+        uploadBtn.disabled = false;
+      }} catch (e) {{
+        console.error(e);
+        msg.textContent = "Upload failed: " + e.message;
+        uploadBtn.disabled = false;
+      }}
+    }};
+
+    // -------- Feed (latest 10) --------
+    const q = query(collection(db, "posts"), orderBy("createdAt", "desc"), limit(10));
+    onSnapshot(q, (snap) => {{
+      feed.innerHTML = "";
+      snap.forEach(doc => {{
+        const p = doc.data();
+        const item = document.createElement("div");
+        item.className = "feed-item";
+        item.innerHTML = `
+          <div class="item-head">
+            <img class="avatar" src="${{p.avatar || ""}}" onerror="this.style.display='none'">
+            <div>
+              <div><strong>${{p.name || "Unknown"}}</strong></div>
+              <div class="muted">${{p.caption || ""}}</div>
+            </div>
+          </div>
+          <video controls playsinline src="${{p.videoUrl}}"></video>
+        `;
+        feed.appendChild(item);
+      }});
+    }});
+  </script>
+</body>
+</html>
